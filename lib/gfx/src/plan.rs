@@ -63,5 +63,7 @@ mod types;
 
 pub use fragments::*;
 pub use geom::*;
+#[cfg(test)]
+pub(crate) use prims::WHOLE_RASTERS;
 use glass::{GlassShape, GlassSlot};
 pub use types::*;
