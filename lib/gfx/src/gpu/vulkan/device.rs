@@ -1277,7 +1277,34 @@ impl Core {
 			.signal_semaphores(&signals);
 		// SAFETY: every buffer finished recording and names live objects
 		// (`keep` holds them); the queue is used under its lock.
-		let outcome = classify_submit(unsafe { self.submit_queue(*queue, &[info], *fence) });
+		let outcome = if toggle("split") && buffers.len() > 1 {
+			let last = buffers.len() - 1;
+			let none = vk::SubmitInfo::default().wait_semaphores(&waits).wait_dst_stage_mask(&stages);
+			// SAFETY: temporary bisection; the order and dependencies stay as submitted at once.
+			let mut out = unsafe { self.submit_queue(*queue, &[none], vk::Fence::null()) };
+			for cb in &buffers[..last] {
+				let one = [*cb];
+				let info = vk::SubmitInfo::default().command_buffers(&one);
+				if out.is_ok() {
+					out = unsafe { self.submit_queue(*queue, &[info], vk::Fence::null()) };
+				}
+				if toggle("splitidle") {
+					let _ = unsafe { self.raw.queue_wait_idle(*queue) };
+				}
+			}
+			let one = [buffers[last]];
+			let info =
+				vk::SubmitInfo::default().command_buffers(&one).signal_semaphores(&signals);
+			if out.is_ok() {
+				out = unsafe { self.submit_queue(*queue, &[info], *fence) };
+			}
+			classify_submit(out)
+		} else {
+			classify_submit(unsafe { self.submit_queue(*queue, &[info], *fence) })
+		};
+		if toggle("idle") {
+			let _ = unsafe { self.raw.queue_wait_idle(*queue) };
+		}
 		match outcome {
 			SubmitOutcome::Rejected(e) => {
 				self.flights.lock().fences.push(fence);
@@ -1871,6 +1898,22 @@ fn image_samples(
 
 /// Whether the environment turns dynamic rendering off, to run the render
 /// pass path on a device that has both.
+/// TEMPORARY Mali fault bisection: whether `STENCIL_VK_T` (a comma list) names `what`.
+pub(super) fn toggle(what: &str) -> bool {
+	static SET: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+	SET.get_or_init(|| {
+		let set: Vec<String> = std::env::var("STENCIL_VK_T")
+			.unwrap_or_default()
+			.split(',')
+			.map(str::to_owned)
+			.collect();
+		tracing::info!(?set, "vulkan toggles");
+		set
+	})
+	.iter()
+	.any(|t| t == what)
+}
+
 fn render_passes_forced() -> bool {
 	std::env::var_os("STENCIL_VULKAN_RENDER_PASSES").is_some_and(|value| value == "1")
 }
@@ -1940,8 +1983,10 @@ impl Device {
 		let anisotropy = supported.sampler_anisotropy == vk::TRUE;
 		let enabled = vk::PhysicalDeviceFeatures::default()
 			.sample_rate_shading(sample_shading)
+			.robust_buffer_access(toggle("robust"))
 			.sampler_anisotropy(anisotropy);
-		let second_queue = families[adapter.family as usize].queue_count >= 2;
+		let second_queue =
+			families[adapter.family as usize].queue_count >= 2 && !toggle("onequeue");
 		let priorities = [1.0, 0.0];
 		let queues = [vk::DeviceQueueCreateInfo::default()
 			.queue_family_index(adapter.family)
@@ -2010,6 +2055,7 @@ impl Device {
 			1 << 1
 		};
 		let depth_samples = conv::sample_bits(depth_counts);
+		let caps_samples = samples;
 		let timestamp_bits = families[adapter.family as usize].timestamp_valid_bits;
 		let allocator = Allocator::new(&memory);
 		let caps = Caps {
@@ -2022,17 +2068,17 @@ impl Device {
 			depth_samples,
 			// Transient attachments get lazily allocated memory, which tilers
 			// never back.
-			transient_free: allocator.has_lazy(),
+			transient_free: allocator.has_lazy() && !toggle("nolazy"),
 			max_anisotropy: if anisotropy {
 				limits.max_sampler_anisotropy.clamp(1.0, 16.0) as u16
 			} else {
 				1
 			},
 			fragment_storage: limits.max_per_stage_descriptor_storage_buffers,
-			timestamps: timestamp_bits > 0 && limits.timestamp_period > 0.0,
+			timestamps: timestamp_bits > 0 && limits.timestamp_period > 0.0 && !toggle("notime"),
 			// Drivers compile pipelines on the calling thread, and do so
 			// thread-safely.
-			parallel_pipelines: true,
+			parallel_pipelines: !toggle("noparallel"),
 			parallel_recording: adapter.parallel_recording,
 		};
 		let limits = Limits {
@@ -2085,6 +2131,7 @@ impl Device {
 			raw: device,
 		};
 		let core = Core::new(Arc::new(shared), Arc::new(Mutex::new(queue)), None);
+		tracing::info!(second_queue, samples = caps_samples, depth_samples, granularity = ?families[adapter.family as usize].min_image_transfer_granularity, "vulkan toggles state");
 		tracing::info!(
 			dynamic_rendering = core.rendering.is_some(),
 			lazy_memory = core.memory.has_lazy(),

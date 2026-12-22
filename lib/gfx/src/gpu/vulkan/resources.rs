@@ -327,7 +327,19 @@ pub fn texture(core: &Arc<Core>, desc: &TextureDesc<'_>) -> Result<Texture, Erro
 		.array_layers(layers)
 		.samples(samples)
 		.tiling(vk::ImageTiling::OPTIMAL)
-		.usage(usage)
+		.usage(if super::device::toggle("storage")
+			&& samples == vk::SampleCountFlags::TYPE_1
+			&& usage.contains(vk::ImageUsageFlags::COLOR_ATTACHMENT)
+		{
+			usage | vk::ImageUsageFlags::STORAGE
+		} else {
+			usage
+		})
+		.flags(if super::device::toggle("mutable") {
+			vk::ImageCreateFlags::MUTABLE_FORMAT
+		} else {
+			vk::ImageCreateFlags::empty()
+		})
 		.sharing_mode(vk::SharingMode::EXCLUSIVE)
 		.initial_layout(vk::ImageLayout::UNDEFINED);
 	// SAFETY: `info` was checked against the device's format support.

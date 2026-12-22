@@ -250,7 +250,14 @@ impl Commands {
 	/// Begins `plan` as a render pass; false when its render pass or
 	/// framebuffer could not be made.
 	fn begin_render_pass(&mut self, plan: &Plan, desc: &PassDesc<'_, Vulkan>) -> bool {
-		let made = self.core.render_pass(&plan.key).and_then(|render_pass| {
+		let mut key = plan.key.clone();
+		if super::device::toggle("loadclear") && key.color.ops.load == vk::AttachmentLoadOp::LOAD {
+			key.color.ops.load = vk::AttachmentLoadOp::CLEAR;
+		}
+		if super::device::toggle("loaddont") && key.color.ops.load == vk::AttachmentLoadOp::LOAD {
+			key.color.ops.load = vk::AttachmentLoadOp::DONT_CARE;
+		}
+		let made = self.core.render_pass(&key).and_then(|render_pass| {
 			desc
 				.color
 				.framebuffer(render_pass.raw, desc.resolve, desc.depth)
@@ -267,7 +274,27 @@ impl Commands {
 		let memory = [vk::MemoryBarrier::default()
 			.src_access_mask(sync::EARLIER_WRITES)
 			.dst_access_mask(sync::PASS_ACCESS)];
-		let area = pass::align_area(plan.area, render_pass.granularity, desc.color.0.size);
+		let mut area = pass::align_area(plan.area, render_pass.granularity, desc.color.0.size);
+		if super::device::toggle("align64") {
+			let g = vk::Extent2D { width: 64, height: 64 };
+			area = pass::align_area(plan.area, g, desc.color.0.size);
+		}
+		if super::device::toggle("full") && desc.resolve.is_none() {
+			area = [0, 0, desc.color.0.size[0], desc.color.0.size[1]];
+		}
+		if super::device::toggle("log") {
+			static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+			let line = format!(
+				"pass {:?} load={:?} store={:?} size={:?} area_full={} samples={} resolve={} depth={} fmt={:?} gran={:?}",
+				desc.label, plan.key.color.ops.load, plan.key.color.ops.store, desc.color.0.size,
+				area[2..] == desc.color.0.size, desc.color.0.samples, desc.resolve.is_some(),
+				desc.depth.is_some(), desc.color.0.format, render_pass.granularity
+			);
+			if let Ok(mut seen) = SEEN.lock() && !seen.contains(&line) {
+				tracing::info!("{line}");
+				seen.push(line);
+			}
+		}
 		// One clear value per attachment, in the render pass's order; the
 		// resolve's is not read.
 		let mut clears: SmallVec<[vk::ClearValue; 3]> = SmallVec::new();
@@ -288,6 +315,20 @@ impl Commands {
 		// SAFETY: the barrier records outside any pass; the framebuffer fits
 		// the render pass and its views are live.
 		unsafe {
+			if super::device::toggle("allbar") {
+				let all = [vk::MemoryBarrier::default()
+					.src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+					.dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)];
+				self.core.raw.cmd_pipeline_barrier(
+					cb,
+					vk::PipelineStageFlags::ALL_COMMANDS,
+					vk::PipelineStageFlags::ALL_COMMANDS,
+					vk::DependencyFlags::empty(),
+					&all,
+					&[],
+					&[],
+				);
+			}
 			self.core.raw.cmd_pipeline_barrier(
 				cb,
 				sync::EARLIER,
@@ -353,7 +394,7 @@ impl backend::Commands<Vulkan> for Commands {
 	fn begin_pass(&mut self, desc: &PassDesc<'_, Vulkan>) {
 		self.bound_sets = [const { None }; MAX_GROUPS];
 		let mut open = Open::default();
-		if self.recorder.is_none() {
+		if self.recorder.is_none() || super::device::toggle(&format!("skip:{}", desc.label.replace(' ', "_"))) {
 			open.skipped = true;
 			self.open = Some(open);
 			return;
@@ -719,14 +760,50 @@ impl backend::Commands<Vulkan> for Commands {
 				&[],
 				&into,
 			);
-			raw.cmd_copy_image(
-				cb,
-				src.image,
-				vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-				dst.image,
-				vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-				&[region],
-			);
+			if super::device::toggle("blit") {
+				let far = |at: vk::Offset3D| vk::Offset3D {
+					x: at.x + region.extent.width as i32,
+					y: at.y + region.extent.height as i32,
+					z: 1,
+				};
+				raw.cmd_blit_image(
+					cb,
+					src.image,
+					vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+					dst.image,
+					vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+					&[vk::ImageBlit {
+						src_subresource: region.src_subresource,
+						src_offsets:     [region.src_offset, far(region.src_offset)],
+						dst_subresource: region.dst_subresource,
+						dst_offsets:     [region.dst_offset, far(region.dst_offset)],
+					}],
+					vk::Filter::NEAREST,
+				);
+			} else if !super::device::toggle("nocopy") {
+				raw.cmd_copy_image(
+					cb,
+					src.image,
+					vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+					dst.image,
+					vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+					&[region],
+				);
+			}
+			if super::device::toggle("fullbar") {
+				let all = [vk::MemoryBarrier::default()
+					.src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+					.dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)];
+				raw.cmd_pipeline_barrier(
+					cb,
+					vk::PipelineStageFlags::ALL_COMMANDS,
+					vk::PipelineStageFlags::ALL_COMMANDS,
+					vk::DependencyFlags::empty(),
+					&all,
+					&[],
+					&[],
+				);
+			}
 			raw.cmd_pipeline_barrier(
 				cb,
 				vk::PipelineStageFlags::TRANSFER,

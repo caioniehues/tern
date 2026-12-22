@@ -1724,7 +1724,10 @@ fn work_ms(last: Option<(usize, f64)>, commands: usize) -> f64 {
 #[cfg(native)]
 pub(super) fn offload(costs: &[f64], workers: usize, wake: f64) -> SmallVec<[usize; 4]> {
 	let mut cuts = SmallVec::new();
-	if costs.len() < 2 || workers == 0 {
+	static SERIAL: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+		std::env::var("STENCIL_VK_T").is_ok_and(|v| v.split(',').any(|t| t == "serial"))
+	});
+	if costs.len() < 2 || workers == 0 || *SERIAL {
 		return cuts;
 	}
 	let total: f64 = costs.iter().sum();
