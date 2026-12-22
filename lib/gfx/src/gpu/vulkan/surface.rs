@@ -658,12 +658,25 @@ impl backend::Surface<Vulkan> for Surface {
 		let after_suboptimal = old.as_ref().is_some_and(|old| old.state.lock().suboptimal);
 		let info = vk::SwapchainCreateInfoKHR::default()
 			.surface(self.handle.raw)
-			.min_image_count(image_count(
-				config.latency,
-				mode,
-				capabilities.min_image_count,
-				capabilities.max_image_count,
-			))
+			.min_image_count({
+				let count = image_count(
+					config.latency,
+					mode,
+					capabilities.min_image_count,
+					capabilities.max_image_count,
+				);
+				let want = std::env::var("STENCIL_IMAGES").ok().and_then(|v| v.parse::<u32>().ok());
+				tracing::info!(
+					latency = config.latency, ?mode, min = capabilities.min_image_count,
+					max = capabilities.max_image_count, count, ?want, "IMGPROBE"
+				);
+				want.map_or(count, |want| {
+					want.clamp(capabilities.min_image_count, match capabilities.max_image_count {
+						0 => want.max(capabilities.min_image_count),
+						max => max,
+					})
+				})
+			})
 			.image_format(format)
 			.image_color_space(vk::ColorSpaceKHR::SRGB_NONLINEAR)
 			.image_extent(extent)

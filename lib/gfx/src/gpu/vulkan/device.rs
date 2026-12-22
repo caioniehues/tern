@@ -502,10 +502,17 @@ impl Core {
 
 	/// Marks the device lost, once, with the driver's reason where it has
 	/// one.
+	#[track_caller]
 	pub fn lose(&self) {
 		if self.lost.swap(true, Ordering::AcqRel) {
 			return;
 		}
+		tracing::error!(
+			at = %std::panic::Location::caller(),
+			submitted = self.submitted(),
+			completed = self.completed(),
+			"LOSTPROBE"
+		);
 		let reason = self.fault_reason();
 		let message = match &reason {
 			Some(reason) => format!("vulkan device lost: {reason}"),
@@ -536,7 +543,11 @@ impl Core {
 	}
 
 	/// The error of `result` from `what`; a lost device is marked lost.
+	#[track_caller]
 	pub fn error(&self, what: &str, result: vk::Result) -> Error {
+		if result == vk::Result::ERROR_DEVICE_LOST && !self.lost() {
+			tracing::error!(what, at = %std::panic::Location::caller(), "LOSTPROBE error");
+		}
 		match result {
 			vk::Result::ERROR_OUT_OF_HOST_MEMORY
 			| vk::Result::ERROR_OUT_OF_DEVICE_MEMORY

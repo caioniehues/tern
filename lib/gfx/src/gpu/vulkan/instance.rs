@@ -442,7 +442,8 @@ impl Adapter {
 			physical,
 			family,
 			version,
-			parallel_recording: !arm_driver,
+			parallel_recording: !arm_driver
+				|| std::env::var("STENCIL_VK_T").is_ok_and(|v| v == "parallel"),
 			info,
 		})
 	}
