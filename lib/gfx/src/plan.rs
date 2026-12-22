@@ -35,7 +35,7 @@ use crate::{
 	raster::{axis_aligned, raster_stretch, transform_scale},
 	renderer::{
 		BackdropAtlas, BackdropEntry, CacheEntry, DeferredRasterCache, DeferredRasterEntry, Draw,
-		EffectState, Op, Pipe, SLOT, Shared, Slot, Tex,
+		EffectState, HARD_EDGE, Op, Pipe, SLOT, Shared, Slot, Tex,
 	},
 	scene::{
 		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,

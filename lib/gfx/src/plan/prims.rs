@@ -383,7 +383,7 @@ impl Canvas {
 		// Unmasked layer or a linearly sampled image, respectively.
 		if c.params[1] != 0.0
 			|| !matches!(c.params[3], 0.0 | -1.0)
-			|| self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0
+			|| !self.whole_pixels(surf)
 		{
 			return false;
 		}
@@ -402,6 +402,14 @@ impl Canvas {
 		let bounds = c.src + shift;
 		let clip = c.params[2].to_bits();
 		surf.pixel_aligned(bounds) && self.square_clips_contain(clip, bounds)
+	}
+
+	/// Whether a pixel of `surf` lying inside an edge is covered in full: one
+	/// sample a pixel, and a coverage ramp a pixel wide or, with
+	/// anti-aliasing off, a step. MSAA stays on the general path.
+	fn whole_pixels(&self, surf: &Surf) -> bool {
+		let edge = self.bufs.globals[surf.globals as usize / SLOT as usize].edge;
+		edge == 1.0 || (surf.single_sample && edge == HARD_EDGE)
 	}
 
 	/// At pixel-aligned edges every covered pixel center lies at least half a
@@ -508,7 +516,28 @@ impl Canvas {
 		surf.add_draw(pipe, tex, start..self.bufs.prim_count as u32, quad);
 	}
 
+	#[track_caller]
 	pub(super) fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {
+		static PROBE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+			std::env::var("STENCIL_VK_T").is_ok_and(|v| v.split(',').any(|t| t == "compprobe"))
+		});
+		if *PROBE && comp.quad.w * comp.quad.h * surf.scale * surf.scale > 200_000.0 {
+			let mut clips = Vec::new();
+			let mut clip = comp.params[2].to_bits();
+			while clip != NONE && clips.len() < 6 {
+				let at = clip as usize;
+				clips.push((self.bufs.data[at], self.bufs.data[at + 1], self.bufs.data[at + 2], self.bufs.data[at + 3][0]));
+				let parent = self.bufs.data[at + 3][1].to_bits();
+				if parent >= clip { break; }
+				clip = parent;
+			}
+			let got = self.comp_pipe(surf, pipe, &comp);
+			tracing::info!(
+				"COMPPROBE at={} pipe={got:?} tex={tex:?} m={:?} quad={:?} src={:?} shape={:?} sr0={:?} params={:?} scale={} origin={:?} edge={} target={:?} clips={clips:?}",
+				std::panic::Location::caller(), comp.m.to_cols_array(), comp.quad, comp.src, comp.shape, comp.sr0, [comp.params[0], comp.params[1], comp.params[3]],
+				surf.scale, surf.origin, self.bufs.globals[surf.globals as usize / SLOT as usize].edge, surf.target
+			);
+		}
 		// Every composite's first parameter is its opacity.
 		comp.params[0] *= surf.alpha;
 		let pipe = self.comp_pipe(surf, pipe, &comp);
@@ -529,6 +558,7 @@ impl Canvas {
 	/// the strips around them shade the clip chain. A pane's composite covers
 	/// most of the window; walking its rounded clip in every pixel took half
 	/// a frame's GPU time on a Mali-G52.
+	#[track_caller]
 	pub(super) fn push_raster(&mut self, surf: &mut Surf, comp: Comp, tex: Tex) {
 		let Some(core) = self.blit_core(surf, &comp) else {
 			self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), tex);
@@ -560,6 +590,12 @@ impl Canvas {
 	/// raster [`Self::blit_comp`] turns down. `None` where splitting it off
 	/// would not pay.
 	fn blit_core(&self, surf: &Surf, c: &Comp) -> Option<Rect> {
+		static NOSPLIT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+			std::env::var("STENCIL_VK_T").is_ok_and(|v| v.split(',').any(|t| t == "nosplit"))
+		});
+		if *NOSPLIT {
+			return None;
+		}
 		#[cfg(test)]
 		if WHOLE_RASTERS.get() {
 			return None;
@@ -567,7 +603,7 @@ impl Canvas {
 		if c.params[1] != 0.0
 			|| c.params[3] != 0.0
 			|| c.shape != Rect::ZERO
-			|| self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0
+			|| !self.whole_pixels(surf)
 		{
 			return None;
 		}

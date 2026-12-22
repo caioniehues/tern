@@ -229,7 +229,7 @@ fn frame(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene) -> crate::FrameTimin
 
 /// A pane under rounded clips draws the same pixels split into a plain copy
 /// and clipped strips as in one clipped quad, at whole and fractional places
-/// and scales, and the copy takes nearly all of them.
+/// and scales, with soft and hard edges.
 #[test]
 fn a_rounded_pane_split_around_its_corners_draws_the_same_pixels() {
 	use crate::plan::WHOLE_RASTERS;
@@ -250,8 +250,9 @@ fn a_rounded_pane_split_around_its_corners_draws_the_same_pixels() {
 		scene: pane,
 	});
 	let radii = Radii { tl: Vec2::splat(14.0), tr: Vec2::ZERO, br: Vec2::splat(9.5), bl: Vec2::splat(22.0), exponent: 2.0 };
-	for (scale, at) in [(1.0, 24.0), (1.5, 24.0), (1.5, 21.7), (2.0, 24.25), (1.25, 24.0)] {
-		for clips in 1..=2 {
+	let places = [(1.0, 24.0), (1.5, 24.0), (1.5, 21.7), (2.0, 24.25), (1.25, 24.0)];
+	for (scale, at) in places {
+		for (clips, antialias) in [(1, true), (2, true), (1, false), (2, false)] {
 			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
 			fill(&mut scene, Rect::new(0.0, 0.0, 460.0, 300.0), Rgba::new(0.4, 0.2, 0.1, 1.0));
 			let place = Rect::new(at, at, 400.0, 420.0);
@@ -266,6 +267,7 @@ fn a_rounded_pane_split_around_its_corners_draws_the_same_pixels() {
 			let image = |whole: bool| {
 				WHOLE_RASTERS.set(whole);
 				let mut renderer = Renderer::new(&gpu);
+				renderer.set_options(&gpu, &RenderOptions { antialias, msaa: 1, ..Default::default() });
 				renderer.publish_fragment(&pane);
 				let px = (460.0 * scale) as u32;
 				let image = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, px, px, scale, Rgba::BLACK);
@@ -275,13 +277,18 @@ fn a_rounded_pane_split_around_its_corners_draws_the_same_pixels() {
 			};
 			let ((split, more), (whole, fewer)) = (image(false), image(true));
 			assert!(more > fewer, "the pane was split at {at} x{scale}: {more} draws, {fewer} whole");
-			let worst = split
+			// Texture coordinates interpolated over another quad round apart.
+			// A hard edge through a pixel's center can fall to either side of it.
+			let off = split
 				.iter()
 				.zip(&whole)
-				.flat_map(|(a, b)| a.0.iter().zip(b.0).map(|(a, b)| a.abs_diff(b)))
-				.max();
-			// Texture coordinates interpolated over another quad round apart.
-			assert!(worst <= Some(1), "off by {worst:?} at {at} x{scale} under {clips} clips");
+				.filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 1))
+				.count();
+			let most = if antialias { 0 } else { 4 };
+			assert!(
+				off <= most,
+				"{off} pixels off at {at} x{scale} under {clips} clips, antialias {antialias}"
+			);
 		}
 	}
 }
