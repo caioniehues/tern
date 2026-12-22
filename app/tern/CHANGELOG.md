@@ -155,6 +155,7 @@ versions (`src/changelog.rs`).
 
 - Tapping the size stepper beside Settings › Appearance › Font or UI font no longer opens the font chooser
 - Turning a phone sideways while viewing an image, diagram or 3D model no longer blanks the picture and scrambles the viewer's bars
+- On Android devices with ARM Mali graphics, the window no longer turns black after you come back to it with several panes open
 - On some Android phones, scrolling and animations no longer stay at 60 Hz with Settings › Advanced › Rendering › Frame rate set to Display or 120
 
 #### Plugins
