@@ -5,6 +5,31 @@ use stencil_color::PremulRgba;
 use super::*;
 use crate::sense::SenseTarget;
 
+/// TEMPORARY Mali fault bisection: `pipe:NAME` in `STENCIL_VK_T` skips draws whose pipe starts with NAME,
+/// `only:NAME` skips all others; `pipelog` logs the pipes drawn.
+fn bisect_skips(pipe: Pipe) -> bool {
+	static SET: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+	static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+	let set = SET.get_or_init(|| {
+		std::env::var("STENCIL_VK_T").unwrap_or_default().split(',').map(str::to_owned).collect()
+	});
+	if set.iter().all(|t| !t.starts_with("pipe") && !t.starts_with("only:")) {
+		return false;
+	}
+	let name = format!("{pipe:?}");
+	if set.iter().any(|t| t == "pipelog")
+		&& let Ok(mut seen) = SEEN.lock()
+		&& !seen.contains(&name)
+	{
+		tracing::info!("pipelog {name}");
+		seen.push(name.clone());
+	}
+	let base = name.split('(').next().unwrap_or(&name);
+	set.iter().any(|t| t.strip_prefix("pipe:") == Some(base))
+		|| (set.iter().any(|t| t.starts_with("only:"))
+			&& !set.iter().any(|t| t.strip_prefix("only:") == Some(base)))
+}
+
 impl Canvas {
 	/// Puts this plan's instances, data and uniforms where its passes read
 	/// them: written straight into the canvas's streams (grown as needed),
@@ -379,7 +404,10 @@ impl Canvas {
 					}
 					pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
 					let mut bound = Bound::default();
-					if partial_clear {
+					static NO_CLEAR: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+						std::env::var("STENCIL_VK_T").is_ok_and(|v| v.split(',').any(|t| t == "noclear"))
+					});
+					if partial_clear && !*NO_CLEAR {
 						pass.pipeline(&raster.filter);
 						pass.bind(0, &frame.filter, &[self.bufs.clear_params]);
 						pass.bind(1, &dummy.bind, &[]);
@@ -693,6 +721,9 @@ impl Canvas {
 		let g = &self.bufs.globals[globals as usize / SLOT as usize];
 		for d in draws {
 			if !reaches(d, g, scissor) {
+				continue;
+			}
+			if bisect_skips(d.pipe) {
 				continue;
 			}
 			let r = self.composite_scissor(d, g, scissor);

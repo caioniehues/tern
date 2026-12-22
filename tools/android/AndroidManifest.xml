@@ -10,7 +10,7 @@
      build.sh pins, each entry naming the AAR that declares it. Update it with
      those pins. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="so.stencil.tern"
+    package="so.stencil.terndev"
     android:versionCode="@VERSION_CODE@"
     android:versionName="@VERSION@">
 
@@ -59,7 +59,7 @@
     <!-- @PUSH_END@ -->
 
     <application
-        android:label="Tern"
+        android:label="Tern dev"
         android:icon="@mipmap/ic_launcher"
         android:hasCode="true"
         android:extractNativeLibs="false"
@@ -109,7 +109,7 @@
              gallery. -->
         <provider
             android:name="so.stencil.platform.StencilCaptureProvider"
-            android:authorities="so.stencil.tern.capture"
+            android:authorities="so.stencil.terndev.capture"
             android:exported="false"
             android:grantUriPermissions="true" />
         <!-- Share and Open: lends the app picked in the share sheet the files
@@ -117,7 +117,7 @@
              by the intent's grant alone. -->
         <provider
             android:name="so.stencil.platform.StencilShareProvider"
-            android:authorities="so.stencil.tern.share"
+            android:authorities="so.stencil.terndev.share"
             android:exported="false"
             android:grantUriPermissions="true" />
 
@@ -169,7 +169,7 @@
              process of the app, the one started for a message included. -->
         <provider
             android:name="com.google.firebase.provider.FirebaseInitProvider"
-            android:authorities="so.stencil.tern.firebaseinitprovider"
+            android:authorities="so.stencil.terndev.firebaseinitprovider"
             android:directBootAware="true"
             android:exported="false"
             android:initOrder="100" />

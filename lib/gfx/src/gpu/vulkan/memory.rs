@@ -56,6 +56,7 @@ impl Purpose {
 		match self {
 			// Memory the CPU can see is scarcer on discrete GPUs (the BAR).
 			Self::Device => 4 * local - 2 * visible - 8 * lazy,
+			Self::Transient if super::device::toggle("nolazy") => 4 * local - 2 * visible - 8 * lazy,
 			Self::Transient => 8 * lazy + 4 * local - 2 * visible,
 			// On discrete GPUs, `DEVICE_LOCAL | HOST_VISIBLE` is the PCIe BAR
 			// (often only 256 MiB without ReBAR, and mapped uncached/WC over
