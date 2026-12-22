@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Scrolling a pane is much smoother on phones and tablets with slower graphics, above all with anti-aliasing off
+- On Android devices with ARM Mali graphics, the window no longer turns black after you come back to it with several panes open
 
 ## 1.0.2
 
