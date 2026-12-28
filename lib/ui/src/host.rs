@@ -185,6 +185,19 @@ pub struct InputTuning {
 	pub swipe:                  SwipeTuning,
 }
 
+impl InputTuning {
+	/// Per-ms decay for a finger flick at `speed` CSS px/ms. A long glide
+	/// keeps the same release speed and the usual braking below 250 px/s.
+	#[must_use]
+	pub fn touch_decay(&self, speed: f32, long: bool) -> f32 {
+		if long && speed > 0.25 {
+			self.fling_decay.powf(0.6)
+		} else {
+			self.fling_decay
+		}
+	}
+}
+
 impl Default for InputTuning {
 	fn default() -> Self {
 		Self {

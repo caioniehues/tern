@@ -1236,6 +1236,146 @@ impl Reader {
 	}
 }
 
+impl Reader {
+	/// Direct touch on the transcript. Several events may arrive between frames.
+	fn finger(&mut self, kind: EventKind, ms: f64, y: f32) {
+		let root = self.handle.root();
+		let mut event = Event::new(kind, self.children[10]);
+		event.pointer.kind = stencil_ui::PointerType::Touch;
+		event.button = PointerButton::Primary;
+		event.x = 300.0;
+		event.y = y;
+		event.time = ms;
+		match kind {
+			EventKind::PointerDown => pointerdown(&mut self.ui, root, &mut event),
+			EventKind::PointerMove => pointermove(&mut self.ui, root, &mut event),
+			EventKind::PointerUp => pointerup(&mut self.ui, root, &event),
+			_ => unreachable!(),
+		}
+	}
+
+	/// Drive the next frame and read the top of the viewport in the same block.
+	fn advance(&mut self, ms: f64) -> f32 {
+		self.ui.set_time(ms);
+		self
+			.handle
+			.with(&mut self.ui, |grid, ui, term| {
+				grid.tick(ui, term, true);
+			})
+			.unwrap();
+		self.settle();
+		self.read()
+	}
+}
+
+#[test]
+fn a_transcript_pan_accounts_for_the_distance_before_slop_and_at_lift() {
+	let mut r = Reader::new();
+	r.finger(EventKind::PointerDown, 0.0, 120.0);
+	r.finger(EventKind::PointerMove, 8.0, 126.0);
+	assert_eq!(r.read(), 1000.0, "a possible tap stays still");
+	r.finger(EventKind::PointerMove, 32.0, 144.0);
+	r.settle();
+	assert_eq!(r.read(), 976.0, "the transcript caught up to the finger");
+	r.finger(EventKind::PointerUp, 48.0, 154.0);
+	r.settle();
+	assert_eq!(r.read(), 966.0, "the lift delivered the last 10 px");
+}
+
+#[test]
+fn a_transcript_flick_survives_a_single_repeated_sample_but_stops_after_a_rest() {
+	let run = |up| {
+		let mut r = Reader::new();
+		r.finger(EventKind::PointerDown, 0.0, 120.0);
+		for y in [16_u16, 32, 48, 64, 80] {
+			r.finger(EventKind::PointerMove, f64::from(y), 120.0 + f32::from(y));
+		}
+		r.finger(EventKind::PointerMove, 83.0, 200.0);
+		r.ui.set_time(up);
+		r.finger(EventKind::PointerUp, up, 200.0);
+		920.0 - r.advance(up + 100.0)
+	};
+	let travel = run(86.0);
+	assert!((68.0..=94.0).contains(&travel), "after a 1 px/ms flick: {travel}");
+	assert_eq!(run(200.0), 0.0, "a resting finger stops the view");
+}
+
+#[test]
+fn reversing_a_flick_does_not_throw_the_transcript_the_old_way() {
+	let mut r = Reader::new();
+	r.finger(EventKind::PointerDown, 0.0, 100.0);
+	for i in 1_u16..=10 {
+		r.finger(EventKind::PointerMove, f64::from(i * 16), 100.0 + f32::from(i * 15));
+	}
+	r.finger(EventKind::PointerMove, 176.0, 220.0);
+	r.ui.set_time(176.0);
+	r.finger(EventKind::PointerUp, 176.0, 220.0);
+	r.settle();
+	assert_eq!(r.read(), 880.0);
+	let after = r.advance(276.0);
+	assert!(after > 880.0, "the last move was up, yet the viewport went to {after}");
+}
+
+#[test]
+fn several_small_moves_can_reverse_a_flick_before_lift() {
+	let mut r = Reader::new();
+	r.finger(EventKind::PointerDown, 0.0, 100.0);
+	for i in 1_u16..=10 {
+		r.finger(EventKind::PointerMove, f64::from(i * 16), 100.0 + f32::from(i * 15));
+	}
+	for i in 1_u16..=3 {
+		r.finger(EventKind::PointerMove, 160.0 + f64::from(i * 4), 250.0 - f32::from(i * 5));
+	}
+	r.ui.set_time(176.0);
+	r.finger(EventKind::PointerUp, 176.0, 230.0);
+	r.settle();
+	assert_eq!(r.read(), 870.0);
+	let after = r.advance(276.0);
+	assert!(after > 870.0, "the last 20 px reversed direction, but the viewport went to {after}");
+}
+
+#[test]
+fn small_finger_jitter_before_a_lift_keeps_the_flick_direction() {
+	let mut r = Reader::new();
+	r.finger(EventKind::PointerDown, 0.0, 120.0);
+	for i in 1_u16..=5 {
+		r.finger(EventKind::PointerMove, f64::from(i * 16), 120.0 + f32::from(i * 16));
+	}
+	r.ui.set_time(83.0);
+	r.finger(EventKind::PointerUp, 83.0, 199.5);
+	r.settle();
+	let after = r.advance(183.0);
+	assert!(after < 860.0, "half a pixel at lift stopped the swipe at {after}");
+}
+
+#[test]
+fn longer_flicks_extend_only_the_fast_part_of_a_pan() {
+	let coast = |long, reduce, step: u16| {
+		let mut r = Reader::new();
+		r.ui.set_reduced_motion(reduce);
+		r.handle.get_mut(&mut r.ui).unwrap().set_long_flicks(long);
+		r.finger(EventKind::PointerDown, 0.0, 100.0);
+		for i in 1_u16..=5 {
+			r.finger(EventKind::PointerMove, f64::from(i * 16), 100.0 + f32::from(i * step));
+		}
+		r.ui.set_time(80.0);
+		r.finger(EventKind::PointerUp, 80.0, 100.0 + f32::from(5 * step));
+		r.settle();
+		let at = r.read();
+		assert_eq!(at, 1000.0 - f32::from(5 * step), "the pan stays one to one");
+		for frame in 1..=90 {
+			r.advance(80.0 + f64::from(frame) * (1000.0 / 60.0));
+		}
+		at - r.read()
+	};
+	let normal = coast(false, false, 16);
+	let long = coast(true, false, 16);
+	assert!((450.0..490.0).contains(&normal), "normal glide {normal}");
+	assert!((650.0..720.0).contains(&long), "extended glide {long}");
+	assert_eq!(coast(true, false, 3), coast(false, false, 3), "slow release");
+	assert_eq!(coast(true, true, 16), coast(false, true, 16), "reduced motion");
+}
+
 #[test]
 fn an_inline_transcript_scrolls_even_when_the_console_tracks_the_mouse() {
 	let mut r = Reader::with_output(b"\x1b[?9001h\x1b[?1003;1006h\x1b_tsp;o;{\"id\":\"s1\"}\x1b\\");

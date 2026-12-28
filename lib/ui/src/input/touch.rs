@@ -264,14 +264,6 @@ struct Pan {
 	samples: momentum::Tracker,
 }
 
-impl Pan {
-	/// Scroll velocity when the finger lifts (CSS px per ms, scroll-delta
-	/// convention: the opposite of the finger's).
-	fn velocity(&self) -> Vec2 {
-		self.samples.velocity().map(|v| -v)
-	}
-}
-
 /// What the fingers are doing.
 #[derive(Clone, Debug, Default)]
 enum Mode {
@@ -543,7 +535,7 @@ pub(super) fn down(
 			let first = doc.input.touch.contacts[0].id;
 			let mut ran = match mode {
 				Mode::Pan(pan) => {
-					momentum::release(doc, pan.node, Vec2::ZERO, true);
+					momentum::release(doc, pan.node, None);
 					false
 				},
 				_ => pointer::cancel(doc, first),
@@ -834,7 +826,7 @@ pub(super) fn up(doc: &mut Document, hit: Option<NodeId>, p: PointerInput) -> bo
 		},
 		Mode::Pan(mut pan) if pan.id == id => {
 			pan_to(doc, &mut pan, p.pos, ScrollPhase::Changed);
-			momentum::release(doc, pan.node, pan.velocity(), false);
+			momentum::release(doc, pan.node, Some(&pan.samples));
 			lift(doc, id);
 			true
 		},
@@ -882,7 +874,7 @@ pub(super) fn cancel(doc: &mut Document, id: u32) -> bool {
 			pointer::cancel(doc, id)
 		},
 		Mode::Pan(pan) if pan.id == id => {
-			momentum::release(doc, pan.node, Vec2::ZERO, true);
+			momentum::release(doc, pan.node, None);
 			lift(doc, id);
 			true
 		},

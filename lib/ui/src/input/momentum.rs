@@ -69,6 +69,39 @@ impl Tracker {
 		}
 		(p1 - p0) / dt
 	}
+
+	/// The opposite of finger velocity. On a long vertical glide, give
+	/// the last deliberate turn priority over the older samples. Ignore a
+	/// little jitter at lift and brake when the finger has come to rest.
+	fn pan_velocity(&self, long: bool, slop: f32) -> Vec2 {
+		let mut v = self.velocity().map(|v| -v);
+		if long && let Some((&(lift, pos), history)) = self.samples.split_last() {
+			let mut last = lift;
+			let mut still = true;
+			for &(at, p) in history.iter().rev() {
+				let dy = p.y - pos.y;
+				if still && dy == 0.0 {
+					last = at;
+					continue;
+				}
+				still = false;
+				if dy.abs() > slop {
+					if dy * v.y < 0.0 {
+						// Spread a correction over at least 60 ms, so a quick
+						// reversal doesn't launch at the last sample's speed.
+						#[expect(clippy::cast_possible_truncation, reason = "a window of ms")]
+						let span = (lift - at).max(60.0) as f32;
+						v.y = dy / span;
+					}
+					break;
+				}
+			}
+			if lift - last >= 60.0 {
+				v.y = 0.0;
+			}
+		}
+		v
+	}
 }
 
 /// The engine motion of one scroll container.
@@ -81,6 +114,8 @@ pub(super) struct Motion {
 	fling:  Vec2,
 	/// Whether the momentum phase was reported begun.
 	began:  bool,
+	/// This scrollport opts into longer finger flicks.
+	long:   bool,
 	/// Overscroll spring velocity per axis, CSS px per ms.
 	spring: Vec2,
 	/// Document time of the last step.
@@ -215,21 +250,24 @@ pub(super) fn drag(
 	set_overscroll(doc, node, Vec2::new(resist(k, stretch.x, dim.w), resist(k, stretch.y, dim.h)));
 }
 
-/// The pan of `node` ended (`canceled`: taken away): momentum at
-/// `velocity` (CSS px per ms, scroll-delta convention) on the axes that are
-/// not stretched and fast enough, and the spring back of the others.
-pub(super) fn release(doc: &mut Document, node: NodeId, velocity: Vec2, canceled: bool) {
+/// End a pan. A canceled gesture has no samples and only springs back.
+/// A scrollport may opt into longer vertical flicks with
+/// `--stencil-flick: long`. This leaves wheel and trackpad physics alone.
+pub(super) fn release(doc: &mut Document, node: NodeId, samples: Option<&Tracker>) {
 	if !doc.contains(node) {
 		return;
 	}
-	let phase = if canceled {
+	let phase = if samples.is_none() {
 		ScrollPhase::Canceled
 	} else {
 		ScrollPhase::Ended
 	};
 	scroll::pan(doc, node, Vec2::ZERO, phase, ScrollPhase::None);
 	let over = doc.node(node).input.overscroll;
-	let fast = !canceled && velocity.length() >= doc.host.tuning.fling_min;
+	let long =
+		!doc.reduced_motion && doc.node(node).style.computed.var("--stencil-flick") == Some("long");
+	let velocity = samples.map_or(Vec2::ZERO, |s| s.pan_velocity(long, doc.host.tuning.touch_slop));
+	let fast = velocity.length() >= doc.host.tuning.fling_min;
 	let fling = Vec2::new(
 		if fast && over.x == 0.0 {
 			velocity.x
@@ -244,9 +282,14 @@ pub(super) fn release(doc: &mut Document, node: NodeId, velocity: Vec2, canceled
 	);
 	if fling != Vec2::ZERO || over != Vec2::ZERO {
 		let now = doc.now;
-		doc.input
-			.motions
-			.push(Motion { node, fling, began: false, spring: Vec2::ZERO, last: now });
+		doc.input.motions.push(Motion {
+			node,
+			fling,
+			began: false,
+			long,
+			spring: Vec2::ZERO,
+			last: now,
+		});
 	}
 }
 
@@ -277,11 +320,10 @@ fn step(doc: &mut Document, motion: &mut Motion) -> bool {
 	}
 	let tuning = doc.host.tuning;
 	if motion.fling != Vec2::ZERO {
-		let decay = tuning.fling_decay.powf(dt);
+		let rate = tuning.touch_decay(motion.fling.y.abs(), motion.long && !doc.reduced_motion);
+		let decay = rate.powf(dt);
 		// Distance covered by the exponentially decaying velocity over `dt`.
-		let travel = motion
-			.fling
-			.map(|v| v * (decay - 1.0) / tuning.fling_decay.ln());
+		let travel = motion.fling.map(|v| v * (decay - 1.0) / rate.ln());
 		motion.fling = motion.fling.map(|v| v * decay);
 		let phase = if motion.began {
 			ScrollPhase::Changed

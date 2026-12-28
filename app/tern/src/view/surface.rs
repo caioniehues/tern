@@ -276,6 +276,10 @@ struct Look {
 	pub fold_unfocused:    bool,
 	/// How chat transcripts read.
 	pub chat:              Chat,
+	/// End the transcript above the composer and extend fast finger flicks.
+	pub fast_chat_scroll:  bool,
+	/// Hold the chat's decorative progress effects behind an open sheet.
+	pub chat_covered:      bool,
 	/// How wide Spine's column runs.
 	pub chat_width:        ChatWidth,
 	/// How an empty Reader chat opens; `None` (Random): each chat draws its
@@ -332,6 +336,23 @@ pub struct Cx {
 	routes:     Rc<Routes>,
 }
 
+/// The picker beside its anchor leaves the chat in use. Only a full sheet
+/// taking over the window should hold the working row behind it.
+fn chat_covered(app: &Tern) -> bool {
+	let settings = &app.session.settings;
+	if !settings.fast_chat_scroll {
+		return false;
+	}
+	if settings.fast_settings_scroll() && super::prefs::is_open(app) {
+		return true;
+	}
+	settings.fast_overlay_scroll
+		&& (super::palette::is_open(app)
+			|| super::theme_picker::is_open(app)
+			|| (super::picker::is_open(app)
+				&& !app.ui.has_class(super::picker::root(app), "anchored")))
+}
+
 impl Look {
 	fn of(app: &Tern, visible: bool) -> Self {
 		let env = app.session.surface_env();
@@ -352,6 +373,8 @@ impl Look {
 			markdown_composer: app.session.settings.composer_text
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
+			fast_chat_scroll: app.session.settings.fast_chat_scroll,
+			chat_covered: chat_covered(app),
 			chat_width: app.session.settings.chat_width,
 			intro: app
 				.session
@@ -1081,7 +1104,22 @@ impl Views {
 		let waiting = stand_in.filter(|s| !s.drawn).map(|s| s.screen);
 		let stand_in = stand_in.filter(|s| s.drawn);
 		let switching = stand_in != self.stand_in;
-		grid.set_underlap(cx.look.chat.underlap());
+		// Masking the whole transcript and blurring its bottom strip costs
+		// several display intervals on a Mali-G52. Let the grid clip to the
+		// dock's actual height instead, including when the editor expands.
+		let fast_chat = cx.look.fast_chat_scroll
+			&& surfaces
+				.live()
+				.or_else(|| surfaces.hibernated())
+				.is_some_and(|s| s.chat());
+		ui.toggle_class(grid.root(), "tn-fast-chat", fast_chat);
+		ui.toggle_class(grid.root(), "tn-chat-covered", fast_chat && cx.look.chat_covered);
+		grid.set_long_flicks(fast_chat);
+		grid.set_underlap(if fast_chat {
+			None
+		} else {
+			cx.look.chat.underlap()
+		});
 		grid.set_docking(cx.look.chat.docking());
 		let mut changed = false;
 		// Keep handle order across removals, so an unchanged transcript is

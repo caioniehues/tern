@@ -227,6 +227,81 @@ fn frame(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene) -> crate::FrameTimin
 	renderer.frame_timings()
 }
 
+/// A translucent fill under nested clips reveals a missed or twice-painted
+/// pixel at the boundary between the fast interior and its shaded edges.
+#[test]
+fn large_clipped_fills_preserve_edge_coverage_and_alpha() {
+	use crate::plan::WHOLE_FILLS;
+
+	let gpu = test_gpu::device().unwrap();
+	let image = |scene: &Scene, scale: f32, antialias: bool, whole: bool| {
+		let mut renderer = Renderer::new(&gpu);
+		renderer.set_options(&gpu, &RenderOptions { antialias, msaa: 1, ..Default::default() });
+		let px = (430.0 * scale) as u32;
+		let previous = WHOLE_FILLS.replace(whole);
+		let rendered =
+			renderer.render_to_image(&gpu, scene, &mut NoGlyphs, px, px, scale, Rgba::BLACK);
+		WHOLE_FILLS.set(previous);
+		(rendered.pixels, renderer.frame_timings().draws)
+	};
+	let mut splits = 0;
+	for (scale, at) in [(1.0, 14.0), (1.5, 14.25), (1.25, 13.8), (2.0, 14.125)] {
+		for antialias in [true, false] {
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			let outer = Rect::new(at, 18.35, 400.0, 390.75);
+			scene.push_clip(outer, Radii::all(13.0));
+			scene.push_clip(Rect::new(9.25, at, 380.0, 393.5), Radii::all(9.25));
+			let radii = Radii {
+				tl:       Vec2::new(18.0, 5.5),
+				tr:       Vec2::ZERO,
+				br:       Vec2::new(11.5, 20.0),
+				bl:       Vec2::splat(8.0),
+				exponent: 2.0,
+			};
+			let ink = Paint::Solid(Rgba::new(0.9, 0.2, 0.6, 0.55));
+			scene.fill(Rect::new(12.3, at, 360.5, 412.25), radii, &ink);
+			scene.fill(Rect::new(6.0, -71.5, 426.0, 438.75), Radii::ZERO, &ink);
+			// A long section crossing the viewport, under a wider child
+			// clip. Keep both sides of the ancestor's coverage ramp.
+			scene.push_clip(Rect::new(0.0, -1024.0, 420.0, 1700.0), Radii::ZERO);
+			scene.fill(
+				Rect::new(-22.5, at - 812.0, 474.75, 1300.0),
+				Radii { exponent: 4.0, ..radii },
+				&ink,
+			);
+			scene.pop_clip();
+			scene.pop_clip();
+			scene.pop_clip();
+			let ((split, more), (whole, fewer)) =
+				(image(&scene, scale, antialias, false), image(&scene, scale, antialias, true));
+			if antialias {
+				splits += usize::from(more > fewer);
+			} else {
+				assert_eq!(more, fewer, "hard edges keep their original triangles");
+			}
+			let off = split
+				.iter()
+				.zip(&whole)
+				.filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 1))
+				.count();
+			assert_eq!(off, 0, "at {at} x{scale}, antialias {antialias}");
+		}
+	}
+	assert!(splits > 0, "no split fills were exercised");
+
+	// Only a few hundred pixels of the document are visible. Preserve
+	// the original triangles when the full extent loses subpixel detail.
+	for y in [35.25, -2_096_800.0] {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		scene.push_clip(Rect::new(5.5, 5.5, 410.25, 410.25), Radii::all(4.0));
+		fill(&mut scene, Rect::new(12.3, y, 360.5, 2_097_152.0), Rgba::new(0.9, 0.2, 0.6, 0.55));
+		scene.pop_clip();
+		let (split, _) = image(&scene, 1.5, true, false);
+		let (whole, _) = image(&scene, 1.5, true, true);
+		assert!(split == whole, "lost edge coverage on tall fill at {y}");
+	}
+}
+
 /// A pane under rounded clips draws the same pixels split into a plain copy
 /// and clipped strips as in one clipped quad, at whole and fractional places
 /// and scales, with soft and hard edges.

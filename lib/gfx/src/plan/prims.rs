@@ -10,10 +10,11 @@ use crate::{
 thread_local! {
 	/// Turns [`Canvas::push_raster`]'s split off, for tests to compare with.
 	pub static WHOLE_RASTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+	/// Leave solid fills unsplit for a pixel comparison.
+	pub static WHOLE_FILLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Device px [`Canvas::push_raster`] must copy at least for its extra draws
-/// to pay.
+/// Minimum interior in device pixels worth a separate copy or solid fill.
 const MIN_BLIT_CORE: f32 = 65536.0;
 
 /// Changes a glyph item's damage identity when its opaque backing changes.
@@ -471,6 +472,7 @@ impl Canvas {
 			kind::IMAGE if p.p0[1] == 0.0 && p.p0[2] != 1.0 && p.p0[3] == 0.0 => Some(Pipe::Image),
 			_ => None,
 		};
+		let solid = pipe == Some(Pipe::Solid);
 		let pipe = if let Some(pipe) = pipe
 			&& surf.single_sample
 			&& p.r0 == [0.0; 4]
@@ -501,6 +503,20 @@ impl Canvas {
 		let quad = p.quad;
 		surf.touch(quad);
 		let start = self.bufs.prim_count as u32;
+		if solid
+			&& pipe != Pipe::Solid
+			&& quads.is_empty()
+			&& let Some((inside, strips)) = self.solid_interior(surf, &p)
+		{
+			for strip in strips {
+				self.bufs.push_instance(Prim { quad: strip, ..p });
+			}
+			let mid = self.bufs.prim_count as u32;
+			surf.add_draw(pipe, tex, start..mid, quad);
+			self.bufs.push_instance(Prim { quad: inside, ..p });
+			surf.add_draw(Pipe::Solid, tex, mid..mid + 1, inside);
+			return;
+		}
 		if quads.is_empty() {
 			self.bufs.push_instance(p);
 		} else {
@@ -511,6 +527,69 @@ impl Canvas {
 			}
 		}
 		surf.add_draw(pipe, tex, start..self.bufs.prim_count as u32, quad);
+	}
+
+	/// Walk the rounded clip chain only around a large fill's perimeter.
+	/// Every interior pixel gets the same premultiplied color, including
+	/// under a folded opacity. Keep the original quad for damage tracking.
+	fn solid_interior(&self, surf: &Surf, p: &Prim) -> Option<(Rect, [Rect; 4])> {
+		#[cfg(test)]
+		if WHOLE_FILLS.get() {
+			return None;
+		}
+		let min_area = MIN_BLIT_CORE / (surf.scale * surf.scale);
+		// Splitting changes how the triangles interpolate positions. Check
+		// the original coordinates before cropping them to the viewport.
+		// Above 2^16 device pixels the f32 spacing exceeds 1/255 pixel,
+		// enough to change coverage at an antialiased edge.
+		let precise = |r: Rect| (r.x.abs() + r.w).max(r.y.abs() + r.h) * surf.scale < 65536.0;
+		// Keep hard edges on their original triangles. Interpolating a
+		// half-pixel edge across a different quad can flip its coverage.
+		if !surf.single_sample
+			|| p.rect.w * p.rect.h < min_area
+			|| !precise(p.rect)
+			|| self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0
+			|| !clips_pathless(&surf.clips, surf.clips.len())
+		{
+			return None;
+		}
+
+		// Inside the straight band between the corner rows only the
+		// distance to the box matters. Intersect those bands instead of
+		// adding every radius to the inset of the narrowest clip.
+		let [_, tl, _, tr] = p.r0;
+		let [_, br, _, bl] = p.r1;
+		let mut lo = p.rect.origin() + Vec2::new(0.0, tl.max(tr));
+		let mut hi = p.rect.max() - Vec2::new(0.0, bl.max(br));
+		let mut visible = surf.bounds;
+		let pad = self.clip_pad(surf);
+		for clip in &surf.clips {
+			if !precise(clip.rect) {
+				return None;
+			}
+			visible = visible.intersect(&clip.rect);
+			let r = clip.radii;
+			lo = lo.max(clip.rect.origin() + Vec2::new(0.0, r.tl.y.max(r.tr.y)));
+			hi = hi.min(clip.rect.max() - Vec2::new(0.0, r.bl.y.max(r.br.y)));
+		}
+		lo = lo.max(surf.bounds.origin());
+		hi = hi.min(surf.bounds.max());
+		if !lo.cmplt(hi).all() {
+			return None;
+		}
+		let inner = Rect::from_corners(lo, hi);
+		// A long scrolled fill can extend far past its viewport. Avoid
+		// shading all those transparent pixels in the outer strips.
+		let lo = ((visible.origin() - surf.origin - pad) * surf.scale).floor();
+		let hi = ((visible.max() - surf.origin + pad) * surf.scale).ceil();
+		let crop = Rect::from_corners(lo / surf.scale + surf.origin, hi / surf.scale + surf.origin);
+		let quad = p.quad.intersect(&crop);
+		let strips = Self::outline_strips(quad, inner, Radii::ZERO, visible, pad, surf.scale)?;
+		let [_, left, right, _] = strips;
+		let inside = Rect::new(left.right(), left.y, right.x - left.right(), left.h);
+		let view = p.rect.intersect(&visible);
+		(inside.right() == right.x && inside.w * inside.h >= min_area.max(0.5 * view.w * view.h))
+			.then_some((inside, strips))
 	}
 
 	pub(super) fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {

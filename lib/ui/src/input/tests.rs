@@ -5377,6 +5377,61 @@ fn a_touch_drag_pans_the_scroller_after_canceling_the_press() {
 }
 
 #[test]
+fn long_touch_flicks_keep_the_drag_precise_and_only_extend_fast_releases() {
+	let flick = |long, reduce, step: f32, pause: f64| {
+		let css = if long { ".s{--stencil-flick:long}" } else { "" };
+		let (mut app, s, items) = scroller_app(css);
+		app.ui.set_reduced_motion(reduce);
+		let mut t = 0.0;
+		let mut y = 200.0;
+		send(&mut app, touch_down(1, 10.0, y), Some(items[0]));
+		for _ in 0..8 {
+			t += 16.0;
+			y -= step;
+			app.ui.update(t);
+			send(&mut app, touch_move(1, 10.0, y), Some(items[0]));
+		}
+		t += pause;
+		app.ui.update(t);
+		send(&mut app, touch_up(1, 10.0, y), Some(items[0]));
+		let lifted = scroll_top(&app, s);
+		assert_eq!(lifted, step * 8.0);
+		for _ in 0..190 {
+			t += 16.0;
+			app.ui.update(t);
+			app.ui.run_callbacks();
+		}
+		scroll_top(&app, s) - lifted
+	};
+	let regular = flick(false, false, 12.0, 0.0);
+	let extended = flick(true, false, 12.0, 0.0);
+	assert!(extended > regular * 1.25, "regular {regular}, long {extended}");
+	assert_eq!(flick(true, false, 3.0, 0.0), flick(false, false, 3.0, 0.0));
+	assert_eq!(flick(true, true, 12.0, 0.0), regular);
+	assert_eq!(flick(true, false, 12.0, 75.0), 0.0);
+	assert_eq!(flick(true, false, 12.0, 180.0), 0.0);
+}
+
+#[test]
+fn a_long_touch_flick_respects_a_late_reversal_but_ignores_lift_jitter() {
+	let glide = |turn: f32| {
+		let (mut app, s, items) = scroller_app(".s{--stencil-flick:long}");
+		send(&mut app, touch_down(1, 10.0, 200.0), Some(items[0]));
+		for i in 1_u16..=10 {
+			app.ui.update(f64::from(i * 16));
+			send(&mut app, touch_move(1, 10.0, 200.0 - f32::from(i * 15)), Some(items[0]));
+		}
+		app.ui.update(176.0);
+		send(&mut app, touch_up(1, 10.0, 50.0 + turn), Some(items[0]));
+		let at = scroll_top(&app, s);
+		app.ui.update(256.0);
+		scroll_top(&app, s) - at
+	};
+	assert!(glide(30.0) < 0.0, "a deliberate reversal should change the direction of travel");
+	assert!(glide(0.5) > 30.0, "small jitter should leave the flick intact");
+}
+
+#[test]
 fn momentum_carries_a_flung_pan_on_and_decays_to_rest() {
 	let (mut app, s, items) = scroller_app("");
 	log(&mut app, s, EventKind::Scroll, "scroll");

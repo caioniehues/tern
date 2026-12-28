@@ -332,6 +332,81 @@
 		--modal-filter: glass(frosted, rgb(from var(--glass-tint) r g b/100%));
 	}
 
+	/* The app and embedded programs share the kit's settings page. Keep
+	   its existing geometry and sticky heading, but avoid sampling the
+	   terminal behind the window or the rows passing under the heading. */
+	:scope.tn-themed.tn-fast-settings {
+		.tn-stage > .pf.sheet,
+		&.tn-phone .sf-prefs > .pf.sheet,
+		.sf-prefs.sf-window > .pf.sheet {
+			background: var(--bg-6) !important;
+			box-shadow: 0 0 0 0.5px var(--pop-edge) !important;
+			backdrop-filter: none !important;
+			-stencil-backdrop-sense: none !important;
+			&.leaving {
+				filter: none !important;
+			}
+		}
+		/* Keep the section focus ring and the separators between rows. */
+		.pf.sheet .pf-sec:not(.focus) > .pf-rows {
+			box-shadow: none !important;
+		}
+		.pf.sheet.wide .pf-head {
+			background: var(--bg-6) !important;
+			backdrop-filter: none !important;
+			mask-image: none !important;
+			animation: none !important;
+		}
+		.pf > .pf-scroll {
+			--stencil-flick: long;
+			/* A nested field or menu keeps its usual motion. */
+			> * {
+				--stencil-flick: normal;
+			}
+		}
+	}
+
+	/* Floating lists stay on the theme's opaque surface. The list clips at
+	   its footer instead of drawing through a full-size alpha mask. */
+	:scope.tn-themed.tn-fast-overlays {
+		.tn-cmdk,
+		.pk-sheet,
+		.sf-ov-card {
+			background: var(--bg-6) !important;
+			box-shadow: 0 0 0 0.5px var(--pop-edge) !important;
+			backdrop-filter: none !important;
+			-stencil-backdrop-sense: none !important;
+		}
+		.tn-cmdk .ck-list {
+			mask-image: none !important;
+		}
+	}
+
+	/* A fast-scrolling chat ends above the dock. Keep its editor and
+	   return button opaque without sampling what scrolls behind them. */
+	:scope.tn-themed .tv.tn-fast-chat {
+		.tv-back,
+		.tv-dock .sf-col[data-role^='omp.editor'] {
+			background: var(--bg-6) !important;
+			backdrop-filter: none !important;
+		}
+
+		/* A screen back from live or behind a sheet, the working row
+		   still reports progress. Its clock can change once per second
+		   without rolling digits or repainting a loop between ticks. */
+		&:is(.far, .tn-chat-covered) .sf-dock [data-role='omp.working'] {
+			.sf-spindle {
+				--sf-spindle: still;
+			}
+			.sf-fx-shimmer {
+				animation-play-state: paused !important;
+			}
+			> .sf-elapsed {
+				-stencil-text-effect: none !important;
+			}
+		}
+	}
+
 	@media (prefers-contrast: more) {
 		:scope.tn-themed,
 		:scope.tn-themed.inactive {

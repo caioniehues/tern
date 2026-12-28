@@ -562,6 +562,8 @@ pub fn sync_style(app: &mut Tern) {
 	ui.toggle_class(html, "mat-glass", material == Material::Glass);
 	ui.toggle_class(html, "mat-clear", material == Material::Clear);
 	ui.toggle_class(html, "mat-solid", material == Material::Solid);
+	ui.toggle_class(html, "tn-fast-settings", s.fast_settings_scroll());
+	ui.toggle_class(html, "tn-fast-overlays", s.fast_overlay_scroll);
 	ui.toggle_class(html, "dense-islands", islands);
 	ui.toggle_class(html, "dense-compact", !islands);
 	let (panel, page) = glass_alpha(alpha.0, alpha.1);

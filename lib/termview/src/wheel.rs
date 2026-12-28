@@ -5,6 +5,14 @@ use stencil_term::{SurfaceMode, SurfaceState};
 
 use super::*;
 
+impl Grid {
+	/// Extend a quick flick's glide while keeping a drag and a slow release
+	/// precise. The host can opt in for a long document.
+	pub const fn set_long_flicks(&mut self, on: bool) {
+		self.fingers.long_flicks = on;
+	}
+}
+
 /// Follows a trackpad or finger scroll step of `delta` px (web convention)
 /// on the cells' rubber band ([`scroll::Band`]); `past` when the scrollback
 /// had nothing left that way. Stretches the band and schedules the spring
@@ -65,7 +73,8 @@ pub fn coast(ui: &mut Document, grid: &mut Grid, term: &mut Terminal) {
 	let _span = tracing::trace_span!("coast", dt).entered();
 	c.last = ui.now;
 	let tuning = &ui.host_config().tuning;
-	let (rate, stop) = (tuning.fling_decay, tuning.fling_stop);
+	let stop = tuning.fling_stop;
+	let rate = tuning.touch_decay(c.speed.abs(), grid.fingers.long_flicks && !ui.reduced_motion);
 	// Exponential decay: the distance is the speed's integral over `dt`.
 	let decay = rate.powf(dt);
 	let travel = c.speed * (1.0 - decay) / -rate.ln();

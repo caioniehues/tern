@@ -18,6 +18,10 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Scrolling a pane is much smoother on phones and tablets with slower graphics, above all with anti-aliasing off
+- Chat follows your finger through lift. Set `fast_chat_scroll` in `settings.json` for a solid composer and longer flicks on slower devices
+- Set `fast_settings_scroll` in `settings.json` for solid Settings panes and longer flicks in Tern and program settings
+- Set `fast_overlay_scroll` in `settings.json` for smoother scrolling on solid backgrounds in the command palette and pickers
+- With fast chat scrolling, the timer keeps counting without rolling the digits while you read older messages or use Settings or the command palette
 - On Android devices with ARM Mali graphics, the window no longer turns black after you come back to it with several panes open
 
 ## 1.0.2

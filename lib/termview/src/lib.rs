@@ -1382,16 +1382,18 @@ struct Mouse {
 /// Fingers on the grid: pans, flicks, touch selection and controls.
 #[derive(Default)]
 struct Fingers {
+	/// Keep the fast part of a flick going farther for long documents.
+	long_flicks: bool,
 	/// The finger on the grid, while one is down.
-	touch:  Option<Touch>,
+	touch:       Option<Touch>,
 	/// A flick coasting on after the finger lifted ([`coast`](wheel::coast)).
-	coast:  Option<Coast>,
+	coast:       Option<Coast>,
 	/// The touch selection's handles, loupe and menu anchor, once a long
 	/// press made one ([`TermPolicy::touch_select`]).
-	tsel:   Option<touchsel::TouchSel>,
+	tsel:        Option<touchsel::TouchSel>,
 	/// The touch controls over the cells, while the host wants them
 	/// ([`Grid::set_touch`]).
-	inline: Option<inline::Inline>,
+	inline:      Option<inline::Inline>,
 }
 
 /// The copy feedback: flashes over what was copied and the chip.
@@ -1537,30 +1539,72 @@ struct Block {
 #[derive(Clone, Copy, Debug)]
 struct Touch {
 	/// Where it touched down (viewport px).
-	start:  Vec2,
+	start:   Vec2,
 	/// Its last y (viewport px).
-	y:      f32,
+	y:       f32,
 	/// It moved past the document's touch slop
 	/// ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)): a
 	/// pan, not a tap.
-	panned: bool,
+	panned:  bool,
 	/// When it last moved (document ms).
-	last:   f64,
+	last:    f64,
+	/// The last sample's time and how much recent travel the speed represents
+	/// (ms).
+	sample:  f64,
+	span:    f32,
+	/// Travel against the current direction. A deliberate turn can take
+	/// several samples to clear the touch slop.
+	reverse: f32,
 	/// How fast it scrolls (px per ms, wheel convention: positive toward
 	/// the live screen), smoothed over its moves.
-	speed:  f32,
+	speed:   f32,
 }
 
 impl Touch {
 	/// A finger touching down at `ev`.
 	const fn new(ev: &Event) -> Self {
 		Self {
-			start:  Vec2::new(ev.x, ev.y),
-			y:      ev.y,
-			panned: false,
-			last:   ev.time,
-			speed:  0.0,
+			start:   Vec2::new(ev.x, ev.y),
+			y:       ev.y,
+			panned:  false,
+			last:    ev.time,
+			sample:  ev.time,
+			span:    0.0,
+			reverse: 0.0,
+			speed:   0.0,
 		}
+	}
+
+	/// Motion in wheel coordinates. Weight by time, so one short or repeated
+	/// sample just before the lift can't dominate the release speed.
+	fn moved(&mut self, ev: &Event, slop: f32) -> f32 {
+		let dy = self.y - ev.y;
+		self.y = ev.y;
+		if dy != 0.0 {
+			self.last = ev.time;
+		}
+		#[expect(clippy::cast_possible_truncation, reason = "milliseconds between moves")]
+		let dt = (ev.time - self.sample).max(0.0) as f32;
+		self.sample = ev.time;
+		// Retain the part of the previous estimate still inside the window.
+		let kept = self.span.min((FLICK_WINDOW_MS - dt).max(0.0));
+		self.span = kept + dt;
+		if self.span >= 1.0 {
+			if kept == 0.0 || self.speed * dy > 0.0 {
+				self.reverse = 0.0;
+			} else if self.speed * dy < 0.0 {
+				self.reverse += dy;
+			}
+			// Drop the old direction once the finger has really turned.
+			// Keep the time window so a small correction brakes gently.
+			let travel = if self.reverse.abs() > slop {
+				std::mem::take(&mut self.reverse)
+			} else {
+				self.speed.mul_add(kept, dy)
+			};
+			self.speed = travel / self.span;
+		}
+		dy
 	}
 }
 
@@ -1584,6 +1628,9 @@ struct Coast {
 
 /// How long a finger may rest before lifting and still flick (ms).
 const FLICK_REST_MS: f64 = 60.0;
+
+/// Time over which to smooth a finger's speed before a flick (ms).
+const FLICK_WINDOW_MS: f32 = 60.0;
 
 /// The dock as the blocks, the scrollbar's track and the back pill were
 /// last styled for ([`Grid::dock_styles`]).

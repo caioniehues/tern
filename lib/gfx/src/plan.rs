@@ -65,5 +65,5 @@ pub use fragments::*;
 pub use geom::*;
 use glass::{GlassShape, GlassSlot};
 #[cfg(test)]
-pub use prims::WHOLE_RASTERS;
+pub use prims::{WHOLE_FILLS, WHOLE_RASTERS};
 pub use types::*;

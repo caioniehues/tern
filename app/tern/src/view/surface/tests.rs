@@ -73,6 +73,49 @@ fn replay(recording: &str, from: Option<&Mark>, until: Option<&Mark>) -> Result<
 }
 
 #[test]
+fn working_chat_holds_its_spinner_under_solid_panels_and_resumes_afterward() {
+	use crate::{
+		session::Session,
+		settings::Settings,
+		view::{palette, prefs},
+	};
+
+	let settings =
+		Settings { fast_chat_scroll: true, fast_overlay_scroll: true, ..Settings::default() };
+	let dir = tempfile::tempdir().unwrap();
+	let mut app = Tern::new(Session::new(settings, dir.path().to_owned(), true));
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.ui.set_viewport(800.0, 1220.0, 1.5);
+	let pane = app.session.focus_id().unwrap();
+	let (_inbox, _written) = crate::session::tests::heard_pane(&mut app.session, pane);
+	let recording = include_str!("../../../goldens/fixtures/omp-composer-working.jsonl");
+	let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+	term
+		.screen_mut()
+		.feed(&replay(recording, None, None).unwrap());
+	let held = |app: &mut Tern, ms| {
+		app.render();
+		stencil_window::Doc::tick(app, ms);
+		stencil_window::update(app, ms);
+		let marks = app.ui.query_all(".sf-dock .sf-spindle").unwrap();
+		assert_eq!(marks.len(), 1, "working row at {ms} ms");
+		app.ui.node(marks[0]).style().computed.var("--sf-spindle") == Some("still")
+	};
+	assert!(!held(&mut app, 1000.0));
+	prefs::open(&mut app, None);
+	assert!(held(&mut app, 1500.0));
+	prefs::close(&mut app);
+	assert!(!held(&mut app, 2000.0));
+	palette::open(&mut app);
+	assert!(held(&mut app, 2500.0));
+	palette::close(&mut app);
+	assert!(!held(&mut app, 3000.0));
+	app.session.settings.fast_settings_scroll = Some(false);
+	prefs::open(&mut app, None);
+	assert!(!held(&mut app, 3500.0));
+}
+
+#[test]
 fn double_left_reenters_the_tray_as_soon_as_an_agent_hands_back_focus() {
 	use stencil_ui::InputEvent;
 	use stencil_window::Doc;

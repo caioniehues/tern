@@ -9,7 +9,10 @@ use tern::themes::Themes;
 fn themed_mark_groups_take_the_accent_and_the_live_color() {
 	let mut ui = Document::new();
 	stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT]);
-	stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET, sheet!("../styles/themes.css")]);
+	stencil_kit::add_sheets(&mut ui, &[
+		stencil_termview::SHEET,
+		sheet!("../styles/themes.css", effects),
+	]);
 	let root = ui.root();
 	ui.add_class(root, "tn-themed");
 	for theme in &Themes::builtin() {

@@ -297,7 +297,7 @@ pub(crate) fn editor_block(index: u64) -> Option<u64> {
 
 /// Window-wide defaults. Distinguish the shell from kit's in `css` commands.
 const SHELL: Sheet = sheet!("tern-shell.css", "../../styles/shell.css");
-const THEMES: Sheet = sheet!("../../styles/themes.css");
+const THEMES: Sheet = sheet!("../../styles/themes.css", effects);
 
 /// Puts `clip` on the clipboard: its text, HTML, and any structured custom
 /// flavors (such as omp's `RichText` payload) a program offered.

@@ -880,6 +880,17 @@ pub struct Settings {
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
 	/// Console.
 	pub surface_chat:            Chat,
+	/// Use a solid composer and longer finger flicks in chat transcripts.
+	/// Hold progress effects when reading a screen back or behind
+	/// Settings and pickers using solid surfaces. Local to this client.
+	pub fast_chat_scroll:        bool,
+	/// Draw settings on an opaque surface and give quick finger flicks a
+	/// longer glide, including the settings shown by programs. When unset,
+	/// follow the chat's scrolling preference on this client.
+	pub fast_settings_scroll:    Option<bool>,
+	/// Draw the command palette and pickers on solid surfaces without
+	/// resampling the live pane as their lists scroll.
+	pub fast_overlay_scroll:     bool,
 	/// How wide the Reader and Spine chat styles' column runs: Standard, Wide
 	/// or the pane's full width (Settings › Appearance › Programs › Chat width).
 	pub chat_width:              ChatWidth,
@@ -1382,6 +1393,11 @@ pub enum AutoSave {
 }
 
 impl Settings {
+	/// Use the chat preference when this client has no Settings override.
+	pub fn fast_settings_scroll(&self) -> bool {
+		self.fast_settings_scroll.unwrap_or(self.fast_chat_scroll)
+	}
+
 	/// Whose conventions keys are read by: this host's, or
 	/// [`Keyboard::Swapped`] with [`Settings::swap_ctrl_cmd`] on macOS.
 	pub const fn keyboard(&self) -> Keyboard {
