@@ -328,6 +328,11 @@ pub fn texture(core: &Arc<Core>, desc: &TextureDesc<'_>) -> Result<Texture, Erro
 		.samples(samples)
 		.tiling(vk::ImageTiling::OPTIMAL)
 		.usage(usage)
+		.flags(if super::device::toggle("mutable") {
+			vk::ImageCreateFlags::MUTABLE_FORMAT
+		} else {
+			vk::ImageCreateFlags::empty()
+		})
 		.sharing_mode(vk::SharingMode::EXCLUSIVE)
 		.initial_layout(vk::ImageLayout::UNDEFINED);
 	// SAFETY: `info` was checked against the device's format support.
